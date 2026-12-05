@@ -335,14 +335,14 @@ function cardHTML(item) {
   const badgeClass = isReturned ? 'badge-returned' : (item.type === 'lost' ? 'badge-lost' : 'badge-found');
   const badgeLabel = isReturned ? '✅ Returned' : (item.type === 'lost' ? '❌ Lost' : '✅ Found');
 
+  const isMyItem = getMyName() && getMyName() === item.poster;
   const actionBtns = isReturned
     ? `<span style="font-size:.82rem;color:var(--muted)">This item has been returned.</span>`
     : `<button class="btn btn-claim" onclick="openClaim('${item.id}')">
          ${item.type === 'lost' ? '📢 This is mine' : '💬 I lost this'}
        </button>
        <button class="btn btn-message" onclick="openClaim('${item.id}')">Message</button>
-       <button class="btn btn-returned" onclick="markReturned('${item.id}','${esc(item.name)}')" title="Mark returned">✓</button>
-       <button class="btn btn-delete" onclick="deleteItem('${item.id}','${esc(item.name)}')" title="Delete">🗑</button>`;
+       ${isMyItem ? `<button class="btn btn-returned" onclick="markReturned('${item.id}','${esc(item.name)}')" title="Mark returned">✓ Returned</button>` : ''}`;
 
   return `<div class="card${isReturned?' returned':''}" id="card-${item.id}">
     ${photoEl}
