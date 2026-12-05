@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lost & Found Board</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #f5f7fa; --surface: #ffffff; --border: #e2e8f0;
+      --primary: #4f46e5; --primary-light: #eef2ff;
+      --danger: #ef4444; --success: #22c55e; --warn: #f59e0b;
+      --text: #1e293b; --muted: #64748b;
+      --radius: 12px;
+      --shadow: 0 2px 8px rgba(0,0,0,.08);
+      --shadow-lg: 0 8px 24px rgba(0,0,0,.12);
+    }
+    body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+
+    /* Header */
+    header { background: var(--primary); color: #fff; padding: 0 1rem; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 10px rgba(79,70,229,.3); }
+    .header-inner { max-width: 900px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; height: 60px; gap: .75rem; }
+    .logo { display: flex; align-items: center; gap: .5rem; font-size: 1.1rem; font-weight: 700; white-space: nowrap; }
+    .logo span { font-size: 1.4rem; }
+    button.btn-post { background: #fff; color: var(--primary); border: none; border-radius: 8px; padding: .45rem .9rem; font-weight: 700; font-size: .9rem; cursor: pointer; white-space: nowrap; }
+    button.btn-post:hover { background: #e0e7ff; }
+
+    /* Layout */
+    main { max-width: 900px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+
+    /* Controls */
+    .controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.25rem; }
+    .search-wrap { flex: 1; min-width: 180px; position: relative; }
+    .search-wrap input { width: 100%; padding: .6rem .9rem .6rem 2.4rem; border: 1.5px solid var(--border); border-radius: 8px; font-size: .95rem; background: var(--surface); outline: none; transition: border-color .15s; }
+    .search-wrap input:focus { border-color: var(--primary); }
+    .search-wrap::before { content: '🔍'; position: absolute; left: .65rem; top: 50%; transform: translateY(-50%); font-size: .9rem; pointer-events: none; }
+    .filter-group { display: flex; gap: .4rem; flex-wrap: wrap; }
+    .filter-btn { padding: .5rem .85rem; border: 1.5px solid var(--border); border-radius: 8px; background: var(--surface); font-size: .85rem; cursor: pointer; transition: all .15s; font-weight: 500; }
+    .filter-btn.active, .filter-btn:hover { border-color: var(--primary); background: var(--primary-light); color: var(--primary); }
+    .filter-btn.active { font-weight: 700; }
+    select.filter-select { padding: .5rem .75rem; border: 1.5px solid var(--border); border-radius: 8px; background: var(--surface); font-size: .85rem; cursor: pointer; outline: none; }
+    select.filter-select:focus { border-color: var(--primary); }
+
+    /* Stats */
+    .stats-bar { display: flex; gap: 1rem; margin-bottom: 1rem; font-size: .85rem; color: var(--muted); flex-wrap: wrap; }
+    .stat-pill { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: .25rem .75rem; display: flex; align-items: center; gap: .3rem; }
+
+    /* Match banner */
+    .match-banner { background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: var(--radius); padding: .85rem 1rem; margin-bottom: 1rem; display: none; }
+    .match-banner.visible { display: block; }
+    .match-banner h3 { font-size: .95rem; color: #92400e; margin-bottom: .4rem; }
+    .match-item { font-size: .85rem; color: #78350f; cursor: pointer; text-decoration: underline; margin-bottom: .3rem; display: block; }
+    .match-item:hover { color: var(--primary); }
+
+    /* Cards */
+    .cards-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; }
+    .empty-state { text-align: center; padding: 3rem 1rem; color: var(--muted); grid-column: 1/-1; }
+    .empty-state .emoji { font-size: 3rem; margin-bottom: .5rem; }
+    .loading-state { text-align: center; padding: 3rem 1rem; color: var(--muted); grid-column: 1/-1; }
+
+    /* Card */
+    .card { background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); transition: transform .15s, box-shadow .15s; display: flex; flex-direction: column; }
+    .card:hover { transform: translateY(-2px); box-shadow: var(--shadow-lg); }
+    .card.returned { opacity: .55; }
+    .card-photo { width: 100%; aspect-ratio: 4/3; object-fit: cover; background: var(--bg); display: block; }
+    .card-photo-placeholder { width: 100%; aspect-ratio: 4/3; background: var(--bg); display: flex; align-items: center; justify-content: center; font-size: 2.5rem; color: var(--muted); }
+    .card-body { padding: .85rem; flex: 1; display: flex; flex-direction: column; gap: .35rem; }
+    .card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: .5rem; }
+    .card-title { font-weight: 700; font-size: 1rem; line-height: 1.3; }
+    .badge { font-size: .7rem; font-weight: 700; padding: .2rem .5rem; border-radius: 20px; white-space: nowrap; flex-shrink: 0; }
+    .badge-lost { background: #fee2e2; color: #991b1b; }
+    .badge-found { background: #dcfce7; color: #166534; }
+    .badge-returned { background: #f1f5f9; color: var(--muted); }
+    .card-meta { font-size: .8rem; color: var(--muted); display: flex; gap: .5rem; flex-wrap: wrap; }
+    .card-desc { font-size: .85rem; color: #475569; margin-top: .1rem; line-height: 1.4; }
+    .card-category { font-size: .75rem; background: var(--primary-light); color: var(--primary); padding: .15rem .5rem; border-radius: 20px; display: inline-block; width: fit-content; }
+    .card-actions { padding: .75rem .85rem .85rem; display: flex; gap: .5rem; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: auto; }
+    .btn { flex: 1; min-width: 80px; padding: .5rem .6rem; border: none; border-radius: 8px; font-size: .82rem; font-weight: 600; cursor: pointer; transition: opacity .15s, transform .1s; }
+    .btn:active { transform: scale(.97); }
+    .btn:hover { opacity: .88; }
+    .btn-claim { background: var(--primary); color: #fff; }
+    .btn-returned { background: var(--success); color: #fff; }
+    .btn-message { background: #f1f5f9; color: var(--text); border: 1px solid var(--border); }
+    .btn-delete { background: #fee2e2; color: var(--danger); border: 1px solid #fecaca; min-width: 36px; flex: none; }
+
+    /* Modal */
+    .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 200; padding: 1rem; }
+    .modal-overlay.open { display: flex; }
+    .modal { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow-lg); width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto; padding: 1.5rem; }
+    .modal h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: 1.1rem; display: flex; align-items: center; gap: .5rem; }
+    .form-group { margin-bottom: .95rem; }
+    label { display: block; font-size: .85rem; font-weight: 600; margin-bottom: .3rem; color: #334155; }
+    input[type=text], input[type=date], textarea, select { width: 100%; padding: .6rem .8rem; border: 1.5px solid var(--border); border-radius: 8px; font-size: .9rem; font-family: inherit; outline: none; transition: border-color .15s; background: var(--surface); }
+    input:focus, textarea:focus, select:focus { border-color: var(--primary); }
+    textarea { resize: vertical; min-height: 80px; }
+    .type-toggle { display: flex; gap: .5rem; }
+    .type-btn { flex: 1; padding: .6rem; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); font-weight: 600; font-size: .9rem; cursor: pointer; transition: all .15s; }
+    .type-btn.selected-lost { border-color: var(--danger); background: #fee2e2; color: #991b1b; }
+    .type-btn.selected-found { border-color: var(--success); background: #dcfce7; color: #166534; }
+    .photo-upload-label { display: flex; align-items: center; gap: .6rem; border: 2px dashed var(--border); border-radius: 8px; padding: 1rem; cursor: pointer; font-size: .88rem; color: var(--muted); transition: border-color .15s; }
+    .photo-upload-label:hover { border-color: var(--primary); color: var(--primary); }
+    #photo-preview { width: 100%; max-height: 160px; object-fit: cover; border-radius: 8px; margin-top: .5rem; display: none; }
+    .modal-footer { display: flex; gap: .6rem; margin-top: 1.2rem; }
+    .btn-submit { flex: 1; padding: .7rem; background: var(--primary); color: #fff; border: none; border-radius: 8px; font-size: .95rem; font-weight: 700; cursor: pointer; }
+    .btn-submit:hover { opacity: .9; }
+    .btn-submit:disabled { opacity: .6; cursor: not-allowed; }
+    .btn-cancel { padding: .7rem 1rem; background: var(--bg); color: var(--muted); border: 1.5px solid var(--border); border-radius: 8px; font-size: .95rem; cursor: pointer; }
+    .btn-cancel:hover { background: var(--border); }
+
+    /* Claim modal */
+    .claim-info { background: var(--bg); border-radius: 8px; padding: .85rem; margin-bottom: 1rem; font-size: .88rem; }
+    .message-thread { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; margin-bottom: .8rem; min-height: 60px; }
+    .msg { max-width: 85%; padding: .6rem .85rem; border-radius: 12px; font-size: .88rem; line-height: 1.4; }
+    .msg.them { background: var(--primary-light); color: var(--primary); border-bottom-left-radius: 3px; align-self: flex-start; }
+    .msg.me { background: var(--primary); color: #fff; border-bottom-right-radius: 3px; align-self: flex-end; }
+    .msg-meta { font-size: .72rem; opacity: .7; margin-top: .2rem; }
+    .msg-compose { display: flex; gap: .5rem; }
+    .msg-compose input { flex: 1; }
+    .btn-send { padding: .6rem .9rem; background: var(--primary); color: #fff; border: none; border-radius: 8px; cursor: pointer; font-weight: 700; }
+
+    /* Name prompt */
+    .name-prompt { background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 8px; padding: .75rem; margin-bottom: .8rem; font-size: .85rem; color: #92400e; display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+    .name-prompt input { flex: 1; min-width: 120px; padding: .35rem .6rem; border: 1px solid #fcd34d; border-radius: 6px; font-size: .85rem; background: #fff; outline: none; }
+    .name-prompt button { padding: .35rem .7rem; background: var(--warn); color: #fff; border: none; border-radius: 6px; cursor: pointer; font-size: .82rem; font-weight: 600; }
+
+    /* Toast */
+    #toast { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%) translateY(80px); background: #1e293b; color: #fff; padding: .7rem 1.4rem; border-radius: 20px; font-size: .9rem; font-weight: 500; z-index: 999; transition: transform .3s ease, opacity .3s ease; opacity: 0; pointer-events: none; white-space: nowrap; }
+    #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
+
+    /* Error banner */
+    #error-banner { display: none; background: #fee2e2; border: 1px solid #fca5a5; color: #991b1b; padding: .75rem 1rem; border-radius: 8px; margin-bottom: 1rem; font-size: .88rem; }
+    #error-banner.visible { display: block; }
+
+    @media (max-width: 480px) {
+      .header-inner { height: 54px; }
+      .logo { font-size: 1rem; }
+      .cards-grid { grid-template-columns: 1fr; }
+      .modal { padding: 1.1rem; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="header-inner">
+    <div class="logo"><span>🔍</span> Lost &amp; Found</div>
+    <button class="btn-post" onclick="openPostModal()">+ Post Item</button>
+  </div>
+</header>
+
+<main>
+  <div id="error-banner"></div>
+
+  <div class="controls">
+    <div class="search-wrap">
+      <input type="text" id="search-input" placeholder="Search items…" oninput="renderBoard()" />
+    </div>
+    <div class="filter-group">
+      <button class="filter-btn active" onclick="setTypeFilter(this,'all')">All</button>
+      <button class="filter-btn" onclick="setTypeFilter(this,'lost')">Lost</button>
+      <button class="filter-btn" onclick="setTypeFilter(this,'found')">Found</button>
+      <button class="filter-btn" onclick="setTypeFilter(this,'returned')">Returned</button>
+    </div>
+    <select class="filter-select" id="cat-filter" onchange="renderBoard()">
+      <option value="">All categories</option>
+      <option>Electronics</option><option>Clothing</option><option>Accessories</option>
+      <option>Stationery</option><option>ID / Cards</option><option>Keys</option>
+      <option>Bags</option><option>Water bottle</option><option>Books</option><option>Other</option>
+    </select>
+  </div>
+
+  <div class="stats-bar" id="stats-bar"></div>
+
+  <div class="match-banner" id="match-banner">
+    <h3>✨ Possible matches for your search</h3>
+    <div id="match-list"></div>
+  </div>
+
+  <div class="cards-grid" id="board">
+    <div class="loading-state">Loading items…</div>
+  </div>
+</main>
+
+<!-- Post Modal -->
+<div class="modal-overlay" id="post-modal">
+  <div class="modal">
+    <h2>📋 Post an Item</h2>
+    <div class="form-group">
+      <label>Type</label>
+      <div class="type-toggle">
+        <button class="type-btn selected-lost" id="type-lost" onclick="selectType('lost')">😔 Lost</button>
+        <button class="type-btn" id="type-found" onclick="selectType('found')">😊 Found</button>
+      </div>
+    </div>
+    <div class="form-group">
+      <label>Item name *</label>
+      <input type="text" id="item-name" placeholder="e.g. Blue water bottle" maxlength="80" />
+    </div>
+    <div class="form-group">
+      <label>Category *</label>
+      <select id="item-category">
+        <option value="">Select…</option>
+        <option>Electronics</option><option>Clothing</option><option>Accessories</option>
+        <option>Stationery</option><option>ID / Cards</option><option>Keys</option>
+        <option>Bags</option><option>Water bottle</option><option>Books</option><option>Other</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Where *</label>
+      <input type="text" id="item-location" placeholder="e.g. Library, 2nd floor" maxlength="80" />
+    </div>
+    <div class="form-group">
+      <label>When *</label>
+      <input type="date" id="item-date" />
+    </div>
+    <div class="form-group">
+      <label>Description</label>
+      <textarea id="item-desc" placeholder="Colour, size, any identifying marks…" maxlength="300"></textarea>
+    </div>
+    <div class="form-group">
+      <label>Photo (optional)</label>
+      <label class="photo-upload-label" for="photo-input">📷 Tap to add a photo</label>
+      <input type="file" id="photo-input" accept="image/*" style="display:none" onchange="previewPhoto(this)" />
+      <img id="photo-preview" alt="Preview" />
+    </div>
+    <div class="form-group">
+      <label>Your name *</label>
+      <input type="text" id="poster-name" placeholder="e.g. Riya" maxlength="50" />
+    </div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="closePostModal()">Cancel</button>
+      <button class="btn-submit" id="submit-btn" onclick="submitPost()">Post Item</button>
+    </div>
+  </div>
+</div>
+
+<!-- Claim / Message Modal -->
+<div class="modal-overlay" id="claim-modal">
+  <div class="modal">
+    <h2 id="claim-title">💬 Contact</h2>
+    <div class="claim-info" id="claim-info"></div>
+    <div id="name-prompt-wrap"></div>
+    <div class="message-thread" id="message-thread"></div>
+    <div class="msg-compose">
+      <input type="text" id="msg-input" placeholder="Type a message…" maxlength="300"
+             onkeydown="if(event.key==='Enter') sendMessage()" />
+      <button class="btn-send" onclick="sendMessage()">Send</button>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="closeClaimModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════
+//  SUPABASE SETUP
+// ═══════════════════════════════════════════
+const SUPABASE_URL = 'https://sgrxuuofopriorklxdii.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_SzHDlAjqmphPmqB4vuKvPA_F486T7Uy';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ═══════════════════════════════════════════
+//  LOCAL NAME (not stored in DB, just UX)
+// ═══════════════════════════════════════════
+function getMyName()    { return localStorage.getItem('lf_name') || ''; }
+function setMyName(n)   { if (n) localStorage.setItem('lf_name', n); }
+
+// ═══════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════
+let typeFilter  = 'all';
+let currentType = 'lost';
+let activeItemId = null;
+let allItems = [];
+
+const CATEGORY_ICON = {
+  'Electronics':'💻','Clothing':'👕','Accessories':'👓','Stationery':'✏️',
+  'ID / Cards':'🪪','Keys':'🔑','Bags':'🎒','Water bottle':'🫙','Books':'📚','Other':'📦'
+};
+
+// ═══════════════════════════════════════════
+//  FETCH & RENDER
+// ═══════════════════════════════════════════
+async function fetchItems() {
+  const { data, error } = await sb
+    .from('items')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (error) { showError('Could not load items: ' + error.message); return; }
+  allItems = data || [];
+  renderBoard();
+}
+
+function renderBoard() {
+  const q         = document.getElementById('search-input').value.trim().toLowerCase();
+  const catFilter = document.getElementById('cat-filter').value;
+  const board     = document.getElementById('board');
+
+  let filtered = allItems.filter(item => {
+    if (typeFilter === 'all'      && item.status === 'returned') return false;
+    if (typeFilter === 'lost'     && (item.type !== 'lost'  || item.status === 'returned')) return false;
+    if (typeFilter === 'found'    && (item.type !== 'found' || item.status === 'returned')) return false;
+    if (typeFilter === 'returned' && item.status !== 'returned') return false;
+    if (catFilter && item.category !== catFilter) return false;
+    if (q && !`${item.name} ${item.description} ${item.location} ${item.category}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  renderStats();
+
+  if (q.length >= 3) renderMatches(q);
+  else hideMatches();
+
+  if (filtered.length === 0) {
+    board.innerHTML = `<div class="empty-state"><div class="emoji">🕵️</div><p>No items match your filters.</p></div>`;
+    return;
+  }
+  board.innerHTML = filtered.map(cardHTML).join('');
+}
+
+function cardHTML(item) {
+  const icon = CATEGORY_ICON[item.category] || '📦';
+  const isReturned = item.status === 'returned';
+  const dateStr = item.date
+    ? new Date(item.date + 'T00:00:00').toLocaleDateString('en-GB', { day:'numeric', month:'short' })
+    : '';
+  const photoEl = item.photo_url
+    ? `<img class="card-photo" src="${esc(item.photo_url)}" alt="${esc(item.name)}" loading="lazy" />`
+    : `<div class="card-photo-placeholder">${icon}</div>`;
+  const badgeClass = isReturned ? 'badge-returned' : (item.type === 'lost' ? 'badge-lost' : 'badge-found');
+  const badgeLabel = isReturned ? '✅ Returned' : (item.type === 'lost' ? '❌ Lost' : '✅ Found');
+
+  const actionBtns = isReturned
+    ? `<span style="font-size:.82rem;color:var(--muted)">This item has been returned.</span>`
+    : `<button class="btn btn-claim" onclick="openClaim('${item.id}')">
+         ${item.type === 'lost' ? '📢 This is mine' : '💬 I lost this'}
+       </button>
+       <button class="btn btn-message" onclick="openClaim('${item.id}')">Message</button>
+       <button class="btn btn-returned" onclick="markReturned('${item.id}','${esc(item.name)}')" title="Mark returned">✓</button>
+       <button class="btn btn-delete" onclick="deleteItem('${item.id}','${esc(item.name)}')" title="Delete">🗑</button>`;
+
+  return `<div class="card${isReturned?' returned':''}" id="card-${item.id}">
+    ${photoEl}
+    <div class="card-body">
+      <div class="card-header">
+        <span class="card-title">${esc(item.name)}</span>
+        <span class="badge ${badgeClass}">${badgeLabel}</span>
+      </div>
+      <div class="card-meta">
+        <span>📍 ${esc(item.location)}</span>
+        ${dateStr ? `<span>📅 ${dateStr}</span>` : ''}
+      </div>
+      <span class="card-category">${icon} ${esc(item.category)}</span>
+      ${item.description ? `<p class="card-desc">${esc(item.description)}</p>` : ''}
+    </div>
+    <div class="card-actions">${actionBtns}</div>
+  </div>`;
+}
+
+function renderStats() {
+  const active   = allItems.filter(i => i.status !== 'returned');
+  const lost     = active.filter(i => i.type === 'lost').length;
+  const found    = active.filter(i => i.type === 'found').length;
+  const returned = allItems.filter(i => i.status === 'returned').length;
+  document.getElementById('stats-bar').innerHTML = `
+    <div class="stat-pill">❌ <strong>${lost}</strong> Lost</div>
+    <div class="stat-pill">✅ <strong>${found}</strong> Found</div>
+    <div class="stat-pill">🔄 <strong>${returned}</strong> Returned</div>`;
+}
+
+function renderMatches(q) {
+  const active = allItems.filter(i => i.status !== 'returned');
+  const qWords = q.split(/\s+/).filter(w => w.length > 2);
+  if (!qWords.length) { hideMatches(); return; }
+  const matches = active.filter(item => {
+    const hay = `${item.name} ${item.description} ${item.category}`.toLowerCase();
+    return qWords.some(w => hay.includes(w));
+  });
+  const hasLost  = matches.some(m => m.type === 'lost');
+  const hasFound = matches.some(m => m.type === 'found');
+  if (!hasLost || !hasFound) { hideMatches(); return; }
+  document.getElementById('match-list').innerHTML = matches.slice(0,6).map(m =>
+    `<span class="match-item" onclick="scrollToCard('${m.id}')">
+      ${m.type==='lost'?'❌':'✅'} <strong>${esc(m.name)}</strong> — ${esc(m.location)} (${m.type})
+    </span>`).join('');
+  document.getElementById('match-banner').classList.add('visible');
+}
+
+function hideMatches() { document.getElementById('match-banner').classList.remove('visible'); }
+
+function scrollToCard(id) {
+  const el = document.getElementById('card-' + id);
+  if (el) {
+    el.scrollIntoView({ behavior:'smooth', block:'center' });
+    el.style.outline = '2px solid var(--primary)';
+    setTimeout(() => el.style.outline = '', 1500);
+  }
+}
+
+// ═══════════════════════════════════════════
+//  FILTERS
+// ═══════════════════════════════════════════
+function setTypeFilter(btn, val) {
+  typeFilter = val;
+  document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderBoard();
+}
+
+// ═══════════════════════════════════════════
+//  POST MODAL
+// ═══════════════════════════════════════════
+function openPostModal() {
+  document.getElementById('item-date').value = new Date().toISOString().split('T')[0];
+  if (getMyName()) document.getElementById('poster-name').value = getMyName();
+  document.getElementById('post-modal').classList.add('open');
+}
+function closePostModal() {
+  document.getElementById('post-modal').classList.remove('open');
+  resetPostForm();
+}
+function selectType(t) {
+  currentType = t;
+  document.getElementById('type-lost').className  = 'type-btn' + (t==='lost'  ? ' selected-lost'  : '');
+  document.getElementById('type-found').className = 'type-btn' + (t==='found' ? ' selected-found' : '');
+}
+function previewPhoto(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img = document.getElementById('photo-preview');
+    img.src = e.target.result;
+    img.style.display = 'block';
+  };
+  reader.readAsDataURL(file);
+}
+function resetPostForm() {
+  ['item-name','item-location','item-desc'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('item-category').value = '';
+  document.getElementById('photo-input').value = '';
+  document.getElementById('photo-preview').style.display = 'none';
+  document.getElementById('photo-preview').src = '';
+  document.getElementById('submit-btn').disabled = false;
+  document.getElementById('submit-btn').textContent = 'Post Item';
+  selectType('lost');
+}
+
+async function submitPost() {
+  const name     = document.getElementById('item-name').value.trim();
+  const category = document.getElementById('item-category').value;
+  const location = document.getElementById('item-location').value.trim();
+  const date     = document.getElementById('item-date').value;
+  const desc     = document.getElementById('item-desc').value.trim();
+  const poster   = document.getElementById('poster-name').value.trim();
+  const photoFile = document.getElementById('photo-input').files[0];
+
+  if (!name)     { toast('Please enter an item name.');  return; }
+  if (!category) { toast('Please select a category.');   return; }
+  if (!location) { toast('Please enter a location.');    return; }
+  if (!date)     { toast('Please select a date.');       return; }
+  if (!poster)   { toast('Please enter your name.');     return; }
+
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true;
+  btn.textContent = 'Posting…';
+
+  // Upload photo if provided
+  let photo_url = null;
+  if (photoFile) {
+    const ext  = photoFile.name.split('.').pop();
+    const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+    const { error: upErr } = await sb.storage.from('item-photos').upload(path, photoFile);
+    if (!upErr) {
+      const { data: urlData } = sb.storage.from('item-photos').getPublicUrl(path);
+      photo_url = urlData.publicUrl;
+    }
+  }
+
+  setMyName(poster);
+
+  const { error } = await sb.from('items').insert({
+    type: currentType,
+    name,
+    category,
+    location,
+    date,
+    description: desc,
+    photo_url,
+    poster,
+    status: 'active'
+  });
+
+  if (error) {
+    toast('❌ Error posting item: ' + error.message);
+    btn.disabled = false;
+    btn.textContent = 'Post Item';
+    return;
+  }
+
+  closePostModal();
+  toast(`✅ "${name}" posted!`);
+  await fetchItems();
+}
+
+// ═══════════════════════════════════════════
+//  ITEM ACTIONS
+// ═══════════════════════════════════════════
+async function markReturned(id, name) {
+  if (!confirm(`Mark "${name}" as Returned?`)) return;
+  const { error } = await sb.from('items').update({ status:'returned' }).eq('id', id);
+  if (error) { toast('Error: ' + error.message); return; }
+  toast('🎉 Marked as returned!');
+  await fetchItems();
+}
+
+async function deleteItem(id, name) {
+  if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
+  const { error } = await sb.from('items').delete().eq('id', id);
+  if (error) { toast('Error: ' + error.message); return; }
+  toast('🗑 Item deleted.');
+  await fetchItems();
+}
+
+// ═══════════════════════════════════════════
+//  CLAIM / MESSAGE MODAL
+// ═══════════════════════════════════════════
+async function openClaim(id) {
+  activeItemId = id;
+  const item = allItems.find(i => i.id === id);
+  if (!item) return;
+
+  document.getElementById('claim-title').textContent =
+    item.type === 'lost' ? `📢 Claim "${item.name}"` : `💬 "I lost this" — ${item.name}`;
+  document.getElementById('claim-info').innerHTML = `
+    <p>Messages are visible in this thread only. Contact info is <strong>never shown publicly</strong>.</p>
+    <p style="margin-top:.4rem">Posted by: <strong>${esc(item.poster)}</strong> &nbsp;|&nbsp; ${esc(item.location)} &nbsp;|&nbsp; ${item.date || ''}</p>`;
+
+  renderNamePrompt();
+  document.getElementById('msg-input').value = '';
+  document.getElementById('claim-modal').classList.add('open');
+  await loadThread(id);
+}
+
+function renderNamePrompt() {
+  const wrap = document.getElementById('name-prompt-wrap');
+  if (getMyName()) { wrap.innerHTML = ''; return; }
+  wrap.innerHTML = `
+    <div class="name-prompt">
+      <span>Your name:</span>
+      <input type="text" id="chat-name-input" placeholder="e.g. Riya" maxlength="50" />
+      <button onclick="saveChatName()">Save</button>
+    </div>`;
+}
+function saveChatName() {
+  const n = document.getElementById('chat-name-input')?.value.trim();
+  if (!n) { toast('Please enter your name.'); return; }
+  setMyName(n);
+  document.getElementById('name-prompt-wrap').innerHTML = '';
+}
+
+function closeClaimModal() {
+  document.getElementById('claim-modal').classList.remove('open');
+  activeItemId = null;
+}
+
+async function loadThread(itemId) {
+  const thread = document.getElementById('message-thread');
+  thread.innerHTML = '<p style="font-size:.82rem;color:var(--muted);text-align:center">Loading…</p>';
+
+  const { data, error } = await sb
+    .from('messages')
+    .select('*')
+    .eq('item_id', itemId)
+    .order('created_at', { ascending: true });
+
+  if (error) { thread.innerHTML = '<p style="color:red;font-size:.82rem">Could not load messages.</p>'; return; }
+  if (!data.length) { thread.innerHTML = '<p style="font-size:.82rem;color:var(--muted);text-align:center">No messages yet. Send the first one!</p>'; return; }
+
+  const myName = getMyName();
+  thread.innerHTML = data.map(m => {
+    const isMine = m.author === myName;
+    const time = new Date(m.created_at).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' });
+    return `<div class="msg ${isMine ? 'me' : 'them'}">
+      ${esc(m.text)}
+      <div class="msg-meta">${esc(m.author)} · ${time}</div>
+    </div>`;
+  }).join('');
+  thread.scrollTop = thread.scrollHeight;
+}
+
+async function sendMessage() {
+  const input = document.getElementById('msg-input');
+  const text  = input.value.trim();
+  if (!text || !activeItemId) return;
+
+  if (!getMyName()) {
+    toast('Please set your name first.');
+    renderNamePrompt();
+    return;
+  }
+
+  const { error } = await sb.from('messages').insert({
+    item_id: activeItemId,
+    author:  getMyName(),
+    text
+  });
+
+  if (error) { toast('Error sending message.'); return; }
+  input.value = '';
+  await loadThread(activeItemId);
+}
+
+// ═══════════════════════════════════════════
+//  REALTIME — board refreshes live
+// ═══════════════════════════════════════════
+sb.channel('items-changes')
+  .on('postgres_changes', { event: '*', schema: 'public', table: 'items' }, fetchItems)
+  .subscribe();
+
+// ═══════════════════════════════════════════
+//  HELPERS
+// ═══════════════════════════════════════════
+function esc(s) {
+  if (!s) return '';
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-banner');
+  el.textContent = msg;
+  el.classList.add('visible');
+}
+
+document.querySelectorAll('.modal-overlay').forEach(o =>
+  o.addEventListener('click', e => { if (e.target === o) { closePostModal(); closeClaimModal(); } })
+);
+
+// ═══════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════
+fetchItems();
+</script>
+</body>
+</html>
